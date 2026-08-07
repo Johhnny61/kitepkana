@@ -21,8 +21,13 @@ export function loadConfig(env = process.env) {
     }
   }
 
-  if (!env.GOOGLE_CREDENTIALS_JSON && !env.GOOGLE_CREDENTIALS_PATH) {
-    throw new Error('Задайте GOOGLE_CREDENTIALS_JSON или GOOGLE_CREDENTIALS_PATH');
+  // На Vercel нужен GOOGLE_CREDENTIALS_JSON — файла credentials там нет
+  const hasJson = Boolean(env.GOOGLE_CREDENTIALS_JSON);
+  const hasPath = Boolean(env.GOOGLE_CREDENTIALS_PATH);
+  if (!hasJson && !hasPath) {
+    console.warn(
+      'GOOGLE_CREDENTIALS_JSON не задан: каталог будет работать, запись в Sheets — нет',
+    );
   }
 
   return {

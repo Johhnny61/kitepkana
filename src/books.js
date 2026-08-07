@@ -1,5 +1,6 @@
 /*
  * Карта файла:
+ * - resolveBooksPath — поиск book_list.txt (локально и на Vercel)
  * - loadBooks — чтение и парсинг book_list.txt
  * - getBooksPage — срез книг для страницы каталога
  * - getTotalPages — число страниц каталога
@@ -11,12 +12,27 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BOOKS_PATH = path.join(__dirname, '..', 'book_list.txt');
 const PAGE_SIZE = 5;
+
+/** Ищет путь к book_list.txt в типичных местах деплоя. */
+function resolveBooksPath() {
+  const candidates = [
+    path.join(__dirname, '..', 'book_list.txt'),
+    path.join(process.cwd(), 'book_list.txt'),
+    path.join(process.cwd(), 'src', '..', 'book_list.txt'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return candidates[0];
+}
 
 /** Читает book_list.txt: Название-Описание-Цена-Ссылка. */
 export function loadBooks() {
-  const raw = fs.readFileSync(BOOKS_PATH, 'utf8');
+  const booksPath = resolveBooksPath();
+  const raw = fs.readFileSync(booksPath, 'utf8');
   return raw
     .split(/\r?\n/)
     .map((line) => line.trim())

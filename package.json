@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node scripts/local-bot.js",
     "dev": "node --watch scripts/local-bot.js",
-    "set-webhook": "node scripts/set-webhook.js"
+    "set-webhook": "node scripts/set-webhook.js",
+    "print-credentials": "node scripts/print-credentials-json.js"
   },
   "engines": {
     "node": ">=18"
