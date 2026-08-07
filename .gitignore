@@ -1,0 +1,7 @@
+node_modules/
+.env
+credentials.json
+kitepkana_credentials.json
+*.log
+.DS_Store
+.vercel
