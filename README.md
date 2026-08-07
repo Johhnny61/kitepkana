@@ -1,4 +1,4 @@
-# Telegram-бот продажи книг
+# Telegram-бот продажи книг на кыргызком
 
 Бот на Node.js (Telegraf): каталог из `book_list.txt`, анкета, оплата через Mbank, модерация чеков в группе и запись в Google Sheets.
 
