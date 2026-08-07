@@ -10,9 +10,11 @@
 2. Скопируйте `.env.example` → `.env` и заполните переменные
 3. Положите `kitepkana_credentials.json` (или путь из `GOOGLE_CREDENTIALS_PATH`)
 4. Заполните `book_list.txt`
-5. `npm start`
+5. `npm start` (скрипт `scripts/local-bot.js`)
 
 Локальный режим сам снимает webhook с Telegram, чтобы polling получал апдейты.
+
+На Vercel в корне проекта **не должно быть** `index.js` — иначе Vercel отдаёт его как страницу вместо webhook.
 
 ## Деплой на Vercel
 

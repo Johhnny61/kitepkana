@@ -4,7 +4,7 @@
  */
 
 import 'dotenv/config';
-import { createBot, loadConfig } from './src/bot.js';
+import { createBot, loadConfig } from '../src/bot.js';
 
 /** Точка входа для локальной разработки (polling). */
 async function main() {

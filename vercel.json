@@ -1,5 +1,8 @@
 {
   "version": 2,
+  "rewrites": [
+    { "source": "/", "destination": "/api/webhook" }
+  ],
   "functions": {
     "api/webhook.js": {
       "maxDuration": 60,

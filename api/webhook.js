@@ -28,7 +28,8 @@ export default async function handler(req, res) {
     }
 
     const bot = getBot();
-    await bot.handleUpdate(req.body);
+    const update = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+    await bot.handleUpdate(update);
     res.status(200).json({ ok: true });
   } catch (err) {
     console.error('Webhook error:', err);
