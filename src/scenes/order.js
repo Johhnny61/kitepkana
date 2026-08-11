@@ -12,6 +12,7 @@ import { generateQrPngBuffer } from '../qr.js';
 import { createOrderId, saveOrder } from '../orders.js';
 import { buildAdminKeyboard, formatOrderText } from '../handlers/admin.js';
 import { replyClean, replyWithPhotoClean, cleanupChat, trackBotMessage } from '../chat.js';
+import { logEvent } from '../analytics.js';
 
 /** Проверяет, что почта — корректный Gmail. */
 function isGmail(email) {
@@ -39,10 +40,17 @@ export function createOrderScene(config) {
     // Шаг 0: запрос ФИО
     async (ctx) => {
       if (ctx.scene.state?.bookIndex === undefined) {
+        logEvent(ctx, 'order_error', { reason: 'no_book_index' });
         await replyClean(ctx, 'Сначала выберите книгу в каталоге: /start');
         return ctx.scene.leave();
       }
       ctx.wizard.state.bookIndex = ctx.scene.state.bookIndex;
+      const book = getBookByIndex(loadBooks(), ctx.wizard.state.bookIndex);
+      logEvent(ctx, 'order_start', {
+        bookIndex: ctx.wizard.state.bookIndex,
+        bookTitle: book?.title,
+        price: book?.price,
+      });
       await replyClean(ctx, 'Введите ваше ФИО:');
       return ctx.wizard.next();
     },
@@ -51,10 +59,12 @@ export function createOrderScene(config) {
     async (ctx) => {
       const text = ctx.message?.text?.trim();
       if (!text) {
+        logEvent(ctx, 'order_fio_invalid', { reason: 'empty' });
         await replyClean(ctx, 'Пожалуйста, отправьте ФИО текстом.');
         return;
       }
       ctx.wizard.state.fullName = text;
+      logEvent(ctx, 'order_fio_ok');
       await replyClean(
         ctx,
         'Введите вашу почту Gmail.\nВажно: укажите правильный Gmail — иначе вы не получите доступ к книге.',
@@ -66,6 +76,7 @@ export function createOrderScene(config) {
     async (ctx) => {
       const email = ctx.message?.text?.trim();
       if (!email || !isGmail(email)) {
+        logEvent(ctx, 'order_email_invalid', { email: email || '' });
         await replyClean(
           ctx,
           'Нужна корректная почта @gmail.com. Иначе вы не получите доступ к книге. Попробуйте ещё раз:',
@@ -73,6 +84,7 @@ export function createOrderScene(config) {
         return;
       }
       ctx.wizard.state.email = email;
+      logEvent(ctx, 'order_email_ok');
       await replyClean(
         ctx,
         'Поделитесь номером телефона через Telegram (кнопка ниже):',
@@ -87,6 +99,7 @@ export function createOrderScene(config) {
     async (ctx) => {
       const contact = ctx.message?.contact;
       if (!contact?.phone_number) {
+        logEvent(ctx, 'order_phone_invalid', { reason: 'no_contact' });
         await replyClean(
           ctx,
           'Нужно поделиться номером через кнопку Telegram, ручной ввод не принимается.',
@@ -97,6 +110,7 @@ export function createOrderScene(config) {
         return;
       }
       if (contact.user_id && contact.user_id !== ctx.from.id) {
+        logEvent(ctx, 'order_phone_invalid', { reason: 'wrong_contact' });
         await replyClean(
           ctx,
           'Пожалуйста, поделитесь своим номером, а не чужим контактом.',
@@ -104,6 +118,7 @@ export function createOrderScene(config) {
         return;
       }
       ctx.wizard.state.phone = contact.phone_number;
+      logEvent(ctx, 'order_phone_ok');
       await replyClean(
         ctx,
         'Чем вы занимаетесь? (место работы, должность)',
@@ -116,6 +131,7 @@ export function createOrderScene(config) {
     async (ctx) => {
       const job = ctx.message?.text?.trim();
       if (!job) {
+        logEvent(ctx, 'order_job_invalid', { reason: 'empty' });
         await replyClean(ctx, 'Опишите место работы и должность текстом.');
         return;
       }
@@ -123,6 +139,7 @@ export function createOrderScene(config) {
 
       const book = getBookByIndex(loadBooks(), ctx.wizard.state.bookIndex);
       if (!book) {
+        logEvent(ctx, 'order_error', { reason: 'book_not_found' });
         await replyClean(ctx, 'Книга не найдена. Начните снова: /start');
         return ctx.scene.leave();
       }
@@ -131,6 +148,11 @@ export function createOrderScene(config) {
       ctx.wizard.state.bookLink = book.link;
       ctx.wizard.state.amount = book.price;
       ctx.wizard.state.waitingReceipt = true;
+
+      logEvent(ctx, 'order_job_ok', {
+        bookTitle: book.title,
+        price: book.price,
+      });
 
       const mbankUrl = buildMbankUrl(book.price);
       const caption =
@@ -147,12 +169,19 @@ export function createOrderScene(config) {
         },
       );
 
+      logEvent(ctx, 'order_qr_shown', {
+        bookTitle: book.title,
+        price: book.price,
+        mbankUrl,
+      });
+
       return ctx.wizard.next();
     },
 
     // Шаг 5: приём чека и отправка в админ-группу
     async (ctx) => {
       if (!isAllowedReceipt(ctx)) {
+        logEvent(ctx, 'order_receipt_invalid');
         await replyClean(
           ctx,
           'Принимаются только фото или PDF чека. Пожалуйста, отправьте чек ещё раз.',
@@ -176,18 +205,23 @@ export function createOrderScene(config) {
       };
       await saveOrder(orderId, order);
 
+      const photoFileId = ctx.message.photo?.length
+        ? ctx.message.photo[ctx.message.photo.length - 1].file_id
+        : null;
+      const documentFileId = ctx.message.document?.file_id ?? null;
+
+      logEvent(ctx, 'order_receipt_sent', {
+        orderId,
+        bookTitle: order.bookTitle,
+        amount: order.amount,
+        receiptType: photoFileId ? 'photo' : 'document',
+      });
 
       const adminText = formatOrderText(order);
       const keyboard = buildAdminKeyboard(orderId, ctx.from);
       const threadOpts = config.adminThreadId
         ? { message_thread_id: config.adminThreadId }
         : {};
-
-      // Сохраняем file_id до cleanup (cleanup удалит сообщение пользователя)
-      const photoFileId = ctx.message.photo?.length
-        ? ctx.message.photo[ctx.message.photo.length - 1].file_id
-        : null;
-      const documentFileId = ctx.message.document?.file_id ?? null;
 
       await cleanupChat(ctx);
 
@@ -207,6 +241,7 @@ export function createOrderScene(config) {
         }
       } catch (err) {
         console.error('admin group send error:', err);
+        logEvent(ctx, 'order_admin_send_fail', { orderId, error: String(err.message || err) });
         const fail = await ctx.reply(
           'Не удалось отправить заявку администраторам. Попробуйте позже или напишите в поддержку.',
         );
@@ -219,11 +254,13 @@ export function createOrderScene(config) {
         Markup.removeKeyboard(),
       );
       trackBotMessage(ctx, done);
+      logEvent(ctx, 'order_complete', { orderId, bookTitle: order.bookTitle });
       return ctx.scene.leave();
     },
   );
 
   orderScene.command('cancel', async (ctx) => {
+    logEvent(ctx, 'order_cancel');
     await replyClean(ctx, 'Оформление отменено.', Markup.removeKeyboard());
     return ctx.scene.leave();
   });

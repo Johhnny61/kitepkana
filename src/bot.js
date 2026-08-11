@@ -11,6 +11,7 @@ import { createOrderScene } from './scenes/order.js';
 import { getBookByIndex, loadBooks } from './books.js';
 import { cleanupChat, replyClean } from './chat.js';
 import { initOrders } from './orders.js';
+import { initAnalytics, logEvent, logCallback, logError } from './analytics.js';
 
 /** Читает и проверяет обязательные переменные окружения. */
 export function loadConfig(env = process.env) {
@@ -21,7 +22,6 @@ export function loadConfig(env = process.env) {
     }
   }
 
-  // На Vercel нужен GOOGLE_CREDENTIALS_JSON — файла credentials там нет
   const hasJson = Boolean(env.GOOGLE_CREDENTIALS_JSON);
   const hasPath = Boolean(env.GOOGLE_CREDENTIALS_PATH);
   if (!hasJson && !hasPath) {
@@ -44,13 +44,32 @@ export function loadConfig(env = process.env) {
 /** Создаёт и настраивает экземпляр Telegram-бота. */
 export function createBot(config) {
   initOrders(config);
+  initAnalytics(config);
 
   const bot = new Telegraf(config.botToken);
   const orderScene = createOrderScene(config);
   const stage = new Scenes.Stage([orderScene]);
 
-  // /start на уровне Stage — срабатывает и внутри сцены, и вне её (один раз)
+  // Лог всех входящих апдейтов (кнопки, команды, текст)
+  bot.use(async (ctx, next) => {
+    if (ctx.callbackQuery?.data) {
+      logCallback(ctx);
+    } else if (ctx.message?.text?.startsWith('/')) {
+      logEvent(ctx, 'command', { text: ctx.message.text });
+    } else if (ctx.message?.contact) {
+      logEvent(ctx, 'message_contact');
+    } else if (ctx.message?.photo) {
+      logEvent(ctx, 'message_photo');
+    } else if (ctx.message?.document) {
+      logEvent(ctx, 'message_document', { mime: ctx.message.document.mime_type });
+    } else if (ctx.message?.text) {
+      logEvent(ctx, 'message_text');
+    }
+    return next();
+  });
+
   stage.start(async (ctx) => {
+    logEvent(ctx, 'start');
     if (ctx.scene?.current) {
       try {
         await ctx.scene.leave();
@@ -73,9 +92,17 @@ export function createBot(config) {
     await ctx.answerCbQuery();
 
     if (!book) {
+      logEvent(ctx, 'buy_not_found', { bookIndex: index });
       await replyClean(ctx, 'Книга не найдена. Откройте каталог: /start');
       return;
     }
+
+    logCallback(ctx, {
+      action: 'buy_click',
+      bookIndex: index,
+      bookTitle: book.title,
+      price: book.price,
+    });
 
     await cleanupChat(ctx);
     await ctx.scene.enter('order', { bookIndex: index });
@@ -83,6 +110,7 @@ export function createBot(config) {
 
   bot.catch((err, ctx) => {
     console.error('Bot error for', ctx.updateType, err);
+    logError(ctx, err, { updateType: ctx.updateType });
   });
 
   return bot;

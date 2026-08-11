@@ -94,6 +94,23 @@ curl https://<ваш-проект>.vercel.app/api/webhook
 3. Админ-группа (ветка `ADMIN_THREAD_ID`): Подтвердить / Отклонить / Написать пользователю
 4. Подтверждение → строка в Sheets со столбца B + ссылка на книгу покупателю
 
+## Аналитика (лист `events`)
+
+Все действия пишутся в Google Sheets на лист **`events`** (создаётся автоматически) и в лог Vercel с префиксом `[EVENT]`.
+
+| Колонка | Описание |
+|---|---|
+| A | Время |
+| B | Telegram ID |
+| C | Username |
+| D | Имя |
+| E | action |
+| F | Детали (JSON) |
+
+**Воронка:** `start` → `catalog_show` → `book_view` → `buy_click` → `order_start` → `order_fio_ok` → `order_email_ok` → `order_phone_ok` → `order_job_ok` → `order_qr_shown` → `order_receipt_sent` → `order_complete` → `admin_confirmed`
+
+События с `_invalid` — где пользователь ошибся или отвалился.
+
 ## Столбцы Google Sheets (с B)
 
 | B | C | D | E | F | G | H |

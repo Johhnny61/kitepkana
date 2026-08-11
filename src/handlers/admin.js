@@ -11,6 +11,7 @@
 import { Markup } from 'telegraf';
 import { getOrder, deleteOrder } from '../orders.js';
 import { appendOrderRow } from '../sheets.js';
+import { logEvent, logCallback } from '../analytics.js';
 
 /** Возвращает URL для кнопки «Написать пользователю». */
 export function buildUserLink(user) {
@@ -70,7 +71,15 @@ export function registerAdminHandlers(bot, config) {
     const order = await getOrder(orderId);
     await ctx.answerCbQuery();
 
+    logCallback(ctx, {
+      action: 'admin_confirm',
+      orderId,
+      buyerTelegramId: order?.telegramId,
+      bookTitle: order?.bookTitle,
+    });
+
     if (!order) {
+      logEvent(ctx, 'admin_confirm_not_found', { orderId });
       await ctx.reply('Заявка уже обработана или не найдена.');
       return;
     }
@@ -87,9 +96,17 @@ export function registerAdminHandlers(bot, config) {
       });
     } catch (err) {
       console.error('Google Sheets error:', err);
+      logEvent(ctx, 'admin_confirm_sheets_error', { orderId, error: String(err.message || err) });
       await ctx.reply('Ошибка записи в Google Sheets. Попробуйте ещё раз.');
       return;
     }
+
+    logEvent(ctx, 'admin_confirmed', {
+      orderId,
+      buyerTelegramId: order.telegramId,
+      bookTitle: order.bookTitle,
+      amount: order.amount,
+    });
 
     const paidText = formatOrderText(order, 'Оплачено');
     try {
@@ -120,10 +137,24 @@ export function registerAdminHandlers(bot, config) {
     const order = await getOrder(orderId);
     await ctx.answerCbQuery();
 
+    logCallback(ctx, {
+      action: 'admin_reject',
+      orderId,
+      buyerTelegramId: order?.telegramId,
+      bookTitle: order?.bookTitle,
+    });
+
     if (!order) {
+      logEvent(ctx, 'admin_reject_not_found', { orderId });
       await ctx.reply('Заявка уже обработана или не найдена.');
       return;
     }
+
+    logEvent(ctx, 'admin_rejected', {
+      orderId,
+      buyerTelegramId: order.telegramId,
+      bookTitle: order.bookTitle,
+    });
 
     const rejectedText = formatOrderText(order, 'Отклонено');
     try {
