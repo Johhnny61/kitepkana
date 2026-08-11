@@ -75,7 +75,7 @@ export async function appendOrderRow(config, order) {
     insertDataOption: 'INSERT_ROWS',
     requestBody: {
       values: [
-        ['', fullName, phone, email, job, String(telegramId), nickname || '', amount],
+        ['', fullName, "'" + phone, email, job, String(telegramId), nickname || '', amount],
       ],
     },
   });

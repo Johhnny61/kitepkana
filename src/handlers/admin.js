@@ -158,7 +158,7 @@ export function registerAdminHandlers(bot, config) {
     try {
       await ctx.telegram.sendMessage(
         order.telegramId,
-        `Оплата за книгу «${order.bookTitle}» отклонена. Свяжитесь с поддержкой или отправьте корректный чек через /start.`,
+        `Оплата за книгу «${order.bookTitle}» отклонена. Свяжитесь с поддержкой или попробуйте ещё раз. Для этого отправьте команду /start.`,
       );
     } catch (err) {
       console.error('notify buyer error:', err);
