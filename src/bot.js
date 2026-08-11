@@ -11,7 +11,7 @@ import { createOrderScene } from './scenes/order.js';
 import { getBookByIndex, loadBooks } from './books.js';
 import { cleanupChat, replyClean } from './chat.js';
 import { initOrders } from './orders.js';
-import { logUser, logError } from './analytics.js';
+import { initAnalytics, logUser, logError } from './analytics.js';
 
 /** Читает и проверяет обязательные переменные окружения. */
 export function loadConfig(env = process.env) {
@@ -34,6 +34,7 @@ export function loadConfig(env = process.env) {
     botToken: env.BOT_TOKEN,
     adminGroupId: env.ADMIN_GROUP_ID,
     adminThreadId: Number(env.ADMIN_THREAD_ID || 2),
+    logsThreadId: Number(env.LOGS_THREAD_ID || 19),
     googleSheetId: env.GOOGLE_SHEET_ID,
     googleCredentialsPath: env.GOOGLE_CREDENTIALS_PATH || '',
     googleCredentialsJson: env.GOOGLE_CREDENTIALS_JSON || '',
@@ -44,6 +45,7 @@ export function loadConfig(env = process.env) {
 /** Создаёт и настраивает экземпляр Telegram-бота. */
 export function createBot(config) {
   initOrders(config);
+  initAnalytics(config);
 
   const bot = new Telegraf(config.botToken);
   const orderScene = createOrderScene(config);

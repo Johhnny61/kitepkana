@@ -26,7 +26,8 @@ Project → Settings → Environment Variables:
 |---|---|
 | `BOT_TOKEN` | токен BotFather |
 | `ADMIN_GROUP_ID` | ID группы модерации |
-| `ADMIN_THREAD_ID` | ветка форума (по умолчанию `2`) |
+| `ADMIN_THREAD_ID` | ветка форума для заявок (по умолчанию `2`) |
+| `LOGS_THREAD_ID` | ветка форума для логов действий (по умолчанию `19`) |
 | `GOOGLE_SHEET_ID` | ID Google-таблицы |
 | `GOOGLE_CREDENTIALS_JSON` | **весь** JSON service account одной строкой |
 | `WEBHOOK_SECRET` | (опционально) секрет webhook |
@@ -96,7 +97,7 @@ curl https://<ваш-проект>.vercel.app/api/webhook
 
 ## Логи действий
 
-Действия пользователей пишутся только в консоль (логи Vercel / локальный терминал), без листа `events`.
+Действия пользователей пишутся в консоль и дублируются в Telegram-группу (`ADMIN_GROUP_ID`) в ветку `LOGS_THREAD_ID` (по умолчанию `19`). В Google Sheets события не пишутся.
 
 Формат:
 
