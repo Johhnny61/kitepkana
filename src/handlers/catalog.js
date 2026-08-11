@@ -13,7 +13,7 @@ import {
   getBookByIndex,
 } from '../books.js';
 import { cleanupChat, replyClean, trackBotMessage } from '../chat.js';
-import { logEvent, logCallback } from '../analytics.js';
+import { logUser } from '../analytics.js';
 
 const WELCOME_TEXT =
   'Добро пожаловать в магазин книг!\nВыберите книгу из каталога:';
@@ -47,7 +47,6 @@ export function buildCatalogKeyboard(page = 0) {
 
 /** Отправляет приветствие и каталог книг (с очисткой чата). */
 export async function sendCatalog(ctx, page = 0) {
-  logEvent(ctx, 'catalog_show', { page });
   await replyClean(ctx, WELCOME_TEXT, buildCatalogKeyboard(page));
 }
 
@@ -55,7 +54,6 @@ export async function sendCatalog(ctx, page = 0) {
 export function registerCatalogHandlers(bot) {
   bot.action(/^page:(\d+)$/, async (ctx) => {
     const page = Number(ctx.match[1]);
-    logCallback(ctx, { action: 'catalog_page', page });
     await ctx.answerCbQuery();
     try {
       await ctx.editMessageReplyMarkup(buildCatalogKeyboard(page).reply_markup);
@@ -73,17 +71,12 @@ export function registerCatalogHandlers(bot) {
     await ctx.answerCbQuery();
 
     if (!book) {
-      logEvent(ctx, 'book_not_found', { bookIndex: index });
+      logUser(ctx, `выбрал книгу, но она не найдена (index ${index})`);
       await replyClean(ctx, 'Книга не найдена. Откройте каталог заново: /start');
       return;
     }
 
-    logCallback(ctx, {
-      action: 'book_view',
-      bookIndex: index,
-      bookTitle: book.title,
-      price: book.price,
-    });
+    logUser(ctx, `выбрал книгу: ${book.title}`);
 
     await cleanupChat(ctx);
 
@@ -103,7 +96,7 @@ export function registerCatalogHandlers(bot) {
   });
 
   bot.action('catalog:back', async (ctx) => {
-    logCallback(ctx, { action: 'catalog_back' });
+    logUser(ctx, 'вернулся в каталог');
     await ctx.answerCbQuery();
     await sendCatalog(ctx, 0);
   });

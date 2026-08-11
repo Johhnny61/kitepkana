@@ -1,72 +1,48 @@
 /*
  * Карта файла:
- * - initAnalytics — привязка конфига
- * - buildUserInfo — данные пользователя из ctx
- * - logEvent — лог действия (консоль + Google Sheets)
+ * - rememberPhone — сохранить телефон в сессии
+ * - formatUserPrefix — префикс «Пользователь id | @nick | телефон»
+ * - logUser — человекочитаемый лог действия в консоль
+ * - logError — лог ошибки бота
  */
 
-import { appendEventRow } from './sheets.js';
-
-/** Конфиг Google Sheets для записи событий. */
-let analyticsConfig = null;
-
-/** Привязывает конфиг для записи событий в Google Sheets. */
-export function initAnalytics(config) {
-  analyticsConfig = config;
+/** Сохраняет телефон пользователя в сессии для последующих логов. */
+export function rememberPhone(ctx, phone) {
+  if (!phone) {
+    return;
+  }
+  if (!ctx.session) {
+    ctx.session = {};
+  }
+  const normalized = String(phone).startsWith('+') ? String(phone) : `+${phone}`;
+  ctx.session.userPhone = normalized;
 }
 
-/** Извлекает Telegram ID, username и имя из контекста. */
-export function buildUserInfo(ctx) {
+/** Собирает префикс: Пользователь ID | @nickname | +телефон */
+function formatUserPrefix(ctx) {
   const from = ctx.from || ctx.callbackQuery?.from || {};
-  return {
-    telegramId: from.id ?? null,
-    username: from.username ? `@${from.username}` : '',
-    firstName: from.first_name || '',
-    lastName: from.last_name || '',
-  };
+  const id = from.id ?? '?';
+  const nick = from.username ? `@${from.username}` : '—';
+  const phone =
+    ctx.session?.userPhone ||
+    (ctx.message?.contact?.phone_number
+      ? (String(ctx.message.contact.phone_number).startsWith('+')
+          ? ctx.message.contact.phone_number
+          : `+${ctx.message.contact.phone_number}`)
+      : '—');
+  return `Пользователь ${id} | ${nick} | ${phone}`;
 }
 
 /**
- * Логирует действие пользователя.
- * @param {object} ctx — контекст Telegraf
- * @param {string} action — код события (start, book_view, order_fio, …)
- * @param {object} meta — доп. данные (книга, шаг, ошибка)
+ * Пишет в консоль действие пользователя.
+ * Пример: Пользователь 123 | @nick | +996... - запустил бота /start
  */
-export function logEvent(ctx, action, meta = {}) {
-  const user = buildUserInfo(ctx);
-  const entry = {
-    ts: new Date().toISOString(),
-    action,
-    ...user,
-    scene: ctx.scene?.current?.id || ctx.scene?.session?.current || '',
-    wizardStep: ctx.wizard?.cursor ?? null,
-    ...meta,
-  };
-
-  console.log('[EVENT]', JSON.stringify(entry));
-
-  if (!analyticsConfig?.googleSheetId) {
-    return;
-  }
-  if (!analyticsConfig.googleCredentialsJson && !analyticsConfig.googleCredentialsPath) {
-    return;
-  }
-
-  appendEventRow(analyticsConfig, entry).catch((err) => {
-    console.error('[EVENT] sheet write failed:', err.message || err);
-  });
-}
-
-/** Логирует нажатие inline-кнопки по callback_data. */
-export function logCallback(ctx, meta = {}) {
-  const data = ctx.callbackQuery?.data || '';
-  logEvent(ctx, 'callback', { callbackData: data, ...meta });
+export function logUser(ctx, message) {
+  console.log(`${formatUserPrefix(ctx)} - ${message}`);
 }
 
 /** Логирует ошибку бота с контекстом пользователя. */
 export function logError(ctx, error, meta = {}) {
-  logEvent(ctx, 'error', {
-    error: String(error?.message || error),
-    ...meta,
-  });
+  const extra = Object.keys(meta).length ? ` ${JSON.stringify(meta)}` : '';
+  logUser(ctx, `ошибка: ${error?.message || error}${extra}`);
 }

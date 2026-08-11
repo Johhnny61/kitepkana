@@ -13,7 +13,6 @@ import fs from 'fs';
 import { google } from 'googleapis';
 
 const PENDING_SHEET = 'pending';
-const EVENTS_SHEET = 'events';
 
 /** Загружает credentials service account из env JSON или файла. */
 export function loadGoogleCredentials({ googleCredentialsJson, googleCredentialsPath }) {
@@ -78,35 +77,6 @@ export async function appendOrderRow(config, order) {
       values: [
         ['', fullName, phone, email, job, String(telegramId), nickname || '', amount],
       ],
-    },
-  });
-}
-
-/**
- * Записывает событие аналитики на лист events.
- * Колонки: время, Telegram ID, username, имя, action, детали (JSON).
- */
-export async function appendEventRow(config, entry) {
-  const sheets = await getSheetsClient(config);
-  await ensureSheet(sheets, config.googleSheetId, EVENTS_SHEET);
-
-  const { ts, telegramId, username, firstName, lastName, action, ...rest } = entry;
-  const details = JSON.stringify(rest);
-
-  await sheets.spreadsheets.values.append({
-    spreadsheetId: config.googleSheetId,
-    range: `${EVENTS_SHEET}!A:F`,
-    valueInputOption: 'USER_ENTERED',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: {
-      values: [[
-        ts,
-        telegramId ?? '',
-        username || '',
-        [firstName, lastName].filter(Boolean).join(' '),
-        action,
-        details,
-      ]],
     },
   });
 }
