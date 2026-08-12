@@ -54,7 +54,7 @@ async function ensureSheet(sheets, spreadsheetId, title) {
 
 /**
  * Добавляет строку оплаченного заказа.
- * Порядок со столбца B: ФИО, телефон, почта, работа, Telegram ID, Nickname, сумма.
+ * Порядок со столбца B: ФИО, телефон, почта, работа, Telegram ID, Nickname, Book, сумма.
  */
 export async function appendOrderRow(config, order) {
   const sheets = await getSheetsClient(config);
@@ -65,17 +65,18 @@ export async function appendOrderRow(config, order) {
     job,
     telegramId,
     nickname,
+    bookTitle,
     amount,
   } = order;
 
   await sheets.spreadsheets.values.append({
     spreadsheetId: config.googleSheetId,
-    range: 'A:H',
+    range: 'A:I',
     valueInputOption: 'USER_ENTERED',
     insertDataOption: 'INSERT_ROWS',
     requestBody: {
       values: [
-        ['', fullName, "'" + phone, email, job, String(telegramId), nickname || '', amount],
+        ['', fullName, "'" + phone, email, job, String(telegramId), nickname || '', bookTitle || '', amount],
       ],
     },
   });

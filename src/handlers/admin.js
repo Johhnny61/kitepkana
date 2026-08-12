@@ -85,6 +85,7 @@ export function registerAdminHandlers(bot, config) {
         job: order.job,
         telegramId: order.telegramId,
         nickname: order.username ? `@${order.username}` : '',
+        bookTitle: order.bookTitle,
         amount: order.amount,
       });
     } catch (err) {

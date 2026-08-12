@@ -112,6 +112,6 @@ curl https://<ваш-проект>.vercel.app/api/webhook
 
 ## Столбцы Google Sheets (с B)
 
-| B | C | D | E | F | G | H |
-|---|---|---|---|---|---|---|
-| ФИО | Телефон | Почта | Место работы | Telegram ID | Nickname | Сумма |
+| B | C | D | E | F | G | H | I |
+|---|---|---|---|---|---|---|---|
+| ФИО | Телефон | Почта | Место работы | Telegram ID | Nickname | Book | Сумма |
