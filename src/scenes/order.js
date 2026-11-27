@@ -2,7 +2,7 @@
  * Карта файла:
  * - Оформление заказа
  * - Проверка данных пользователя
- * - Генерация QR-кода Mbank
+ * - Формирование QR-ссылки Mbank
  * - Приём чека
  * - Отправка заявки администраторам
  */
@@ -11,8 +11,6 @@ import { Scenes, Markup } from 'telegraf';
 
 import { getBookByIndex, loadBooks } from '../books.js';
 import { buildMbankUrl } from '../mbank.js';
-
-import { generateQrPngBuffer } from '../qr.js';
 
 import { createOrderId, saveOrder } from '../orders.js';
 
@@ -451,31 +449,19 @@ export function createOrderScene(config) {
 
         console.log('[QR 2] Ссылка Mbank сформирована');
 
-        // Генерируем QR непосредственно из ссылки Mbank.
-        console.time('[QR] generateQrPngBuffer');
+        // Формируем URL QR-кода через публичный API.
+        // Telegram сам скачает картинку по URL — не нужно загружать буфер,
+        // что избавляет от таймаутов при multipart-upload из Vercel.
+        const qrUrl =
+          'https://api.qrserver.com/v1/create-qr-code/?' +
+          new URLSearchParams({
+            data: mbankUrl,
+            size: '512x512',
+            margin: '10',
+            ecc: 'M',
+          }).toString();
 
-        const qrBuffer = await withTimeout(
-          generateQrPngBuffer(mbankUrl),
-          10000,
-          'Таймаут генерации PNG — 10 секунд',
-        );
-
-        console.timeEnd('[QR] generateQrPngBuffer');
-
-        if (
-          !Buffer.isBuffer(qrBuffer) ||
-          qrBuffer.length === 0
-        ) {
-          throw new Error(
-            'QR PNG не создан или пустой',
-          );
-        }
-
-        console.log(
-          '[QR 3] PNG готов, размер:',
-          qrBuffer.length,
-          'байт',
-        );
+        console.log('[QR 3] URL QR-кода сформирован');
 
         const caption =
           `Оплатите ${amount} сом по QR-коду.\n\n` +
@@ -485,10 +471,7 @@ export function createOrderScene(config) {
 
         const sentMessage = await withTimeout(
           ctx.replyWithPhoto(
-            {
-              source: qrBuffer,
-              filename: 'payment-qr.png',
-            },
+            qrUrl,
             {
               caption,
               ...Markup.inlineKeyboard([
