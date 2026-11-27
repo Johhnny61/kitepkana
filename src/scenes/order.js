@@ -1,14 +1,10 @@
 /*
- * order.js
- *
- * Оформление заказа:
- * 1. Проверка выбранной книги
- * 2. ФИО
- * 3. Gmail
- * 4. Телефон через Telegram Contact
- * 5. Место работы и должность
- * 6. Генерация ELQR QR-кода
- * 7. Приём чека и отправка заявки администраторам
+ * Карта файла:
+ * - Оформление заказа
+ * - Проверка данных пользователя
+ * - Генерация QR-кода Mbank
+ * - Приём чека
+ * - Отправка заявки администраторам
  */
 
 import { Scenes, Markup } from 'telegraf';
@@ -16,10 +12,7 @@ import { Scenes, Markup } from 'telegraf';
 import { getBookByIndex, loadBooks } from '../books.js';
 import { buildMbankUrl } from '../mbank.js';
 
-import {
-  generateQrPngBuffer,
-  generateElqrPayload,
-} from '../qr.js';
+import { generateQrPngBuffer } from '../qr.js';
 
 import { createOrderId, saveOrder } from '../orders.js';
 
@@ -163,6 +156,28 @@ async function sendOrderToAdmins(ctx, config, order, receipt) {
 
     await send(false);
   }
+}
+
+
+/* -------------------------------------------------------------------------- */
+/*                         ОЖИДАНИЕ С ТАЙМАУТОМ                               */
+/* -------------------------------------------------------------------------- */
+
+function withTimeout(promise, milliseconds, errorMessage) {
+  let timer;
+
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(errorMessage));
+    }, milliseconds);
+  });
+
+  return Promise.race([
+    promise,
+    timeoutPromise,
+  ]).finally(() => {
+    clearTimeout(timer);
+  });
 }
 
 
@@ -423,57 +438,9 @@ export function createOrderScene(config) {
       logUser(ctx, `указал место работы: ${job}`);
 
       try {
-        /*
-         * ВАЖНО:
-         * QR должен содержать ELQR payload,
-         * а не ссылку Mbank.
-         */
+        console.log('[QR 1] Начинаем формирование оплаты');
 
-        const baseElqr = process.env.BASE_ELQR?.trim();
-
-        if (!baseElqr) {
-          throw new Error(
-            'Переменная окружения BASE_ELQR не задана или пуста',
-          );
-        }
-
-        /*
-         * Формируем ELQR payload с суммой заказа.
-         *
-         * generateElqrPayload:
-         * 1. Берёт исходный ELQR.
-         * 2. Подставляет сумму.
-         * 3. Пересчитывает контрольную сумму CRC.
-         */
-
-        const payload = generateElqrPayload(
-          baseElqr,
-          amount,
-        );
-
-        if (!payload || typeof payload !== 'string') {
-          throw new Error(
-            'Не удалось сформировать ELQR payload',
-          );
-        }
-
-        /*
-         * Генерируем QR непосредственно из ELQR payload.
-         */
-
-        const qrBuffer = await generateQrPngBuffer(payload);
-
-        if (!qrBuffer || !Buffer.isBuffer(qrBuffer)) {
-          throw new Error(
-            'Генератор QR вернул пустой или некорректный Buffer',
-          );
-        }
-
-        /*
-         * Mbank URL используется отдельно,
-         * только для кнопки открытия приложения.
-         */
-
+        // Формируем ссылку Mbank.
         const mbankUrl = buildMbankUrl(amount);
 
         if (!mbankUrl) {
@@ -482,39 +449,73 @@ export function createOrderScene(config) {
           );
         }
 
+        console.log('[QR 2] Ссылка Mbank сформирована');
+
+        // Генерируем QR непосредственно из ссылки Mbank.
+        console.time('[QR] generateQrPngBuffer');
+
+        const qrBuffer = await withTimeout(
+          generateQrPngBuffer(mbankUrl),
+          10000,
+          'Таймаут генерации PNG — 10 секунд',
+        );
+
+        console.timeEnd('[QR] generateQrPngBuffer');
+
+        if (
+          !Buffer.isBuffer(qrBuffer) ||
+          qrBuffer.length === 0
+        ) {
+          throw new Error(
+            'QR PNG не создан или пустой',
+          );
+        }
+
+        console.log(
+          '[QR 3] PNG готов, размер:',
+          qrBuffer.length,
+          'байт',
+        );
+
         const caption =
           `Оплатите ${amount} сом по QR-коду.\n\n` +
           'После оплаты обязательно отправьте чек в этот чат (фото или PDF).';
 
-        await replyWithPhotoClean(
-          ctx,
-          {
-            source: qrBuffer,
-            filename: 'payment-qr.png',
-          },
-          {
-            caption,
-            ...Markup.inlineKeyboard([
-              Markup.button.url(
-                'Открыть Mbank',
-                mbankUrl,
-              ),
-            ]),
-          },
+        console.log('[QR 4] Отправляем QR в Telegram');
+
+        const sentMessage = await withTimeout(
+          ctx.replyWithPhoto(
+            {
+              source: qrBuffer,
+              filename: 'payment-qr.png',
+            },
+            {
+              caption,
+              ...Markup.inlineKeyboard([
+                Markup.button.url(
+                  'Открыть Mbank',
+                  mbankUrl,
+                ),
+              ]),
+            },
+          ),
+          15000,
+          'Таймаут отправки фотографии в Telegram — 15 секунд',
         );
+
+        trackBotMessage(ctx, sentMessage);
+
+        console.log('[QR 5] QR успешно отправлен');
 
         logUser(
           ctx,
-          `получил ELQR QR на оплату: ${book.title} (${amount} сом)`,
+          `получил QR на оплату: ${book.title} (${amount} сом)`,
         );
 
         return ctx.wizard.next();
 
       } catch (error) {
-        console.error(
-          'Ошибка генерации или отправки ELQR QR:',
-          error,
-        );
+        console.error('[QR ERROR]', error);
 
         logUser(
           ctx,
@@ -524,10 +525,10 @@ export function createOrderScene(config) {
         await replyClean(
           ctx,
           'Не удалось сформировать или отправить QR-код.\n\n' +
-            'Проверьте настройки оплаты или попробуйте ещё раз немного позже.',
+            'Попробуйте ещё раз немного позже.',
         );
 
-        // Остаёмся на этом шаге, чтобы пользователь мог повторить ввод.
+        // Остаёмся на этом шаге.
         return;
       }
     },
@@ -540,19 +541,10 @@ export function createOrderScene(config) {
     async (ctx) => {
       const state = ctx.wizard.state;
 
-      /*
-       * Защита от параллельной обработки нескольких сообщений.
-       */
-
+      // Защита от параллельной обработки нескольких сообщений.
       if (state.receiptProcessing) {
         return;
       }
-
-      /*
-       * Проверяем формат чека.
-       * Если заказ уже создан, разрешаем повторить сохранение
-       * без повторной отправки чека.
-       */
 
       if (!state.pendingOrder && !isAllowedReceipt(ctx)) {
         logUser(ctx, 'отправил неверный формат чека');
@@ -569,10 +561,7 @@ export function createOrderScene(config) {
       state.receiptProcessing = true;
 
       try {
-        /*
-         * Создаём данные заказа только при первой попытке.
-         */
-
+        // Создаём данные заказа только при первой попытке.
         if (!state.pendingOrder) {
           const photoFileId = ctx.message.photo?.length
             ? ctx.message.photo[
@@ -627,10 +616,7 @@ export function createOrderScene(config) {
           );
         }
 
-        /*
-         * Очищаем чат только перед первой отправкой.
-         */
-
+        // Очищаем чат только перед первой отправкой.
         if (!state.adminNotified && !state.chatCleaned) {
           try {
             await cleanupChat(ctx);
@@ -641,15 +627,10 @@ export function createOrderScene(config) {
               'Ошибка очистки чата:',
               cleanupError,
             );
-
-            // Ошибка очистки не блокирует оформление заказа.
           }
         }
 
-        /*
-         * Отправляем заявку администраторам.
-         */
-
+        // Отправляем заявку администраторам.
         if (!state.adminNotified) {
           await sendOrderToAdmins(
             ctx,
@@ -666,10 +647,7 @@ export function createOrderScene(config) {
           );
         }
 
-        /*
-         * Сохраняем заказ.
-         */
-
+        // Сохраняем заказ.
         await saveOrder(
           order.orderId,
           order,
@@ -680,10 +658,7 @@ export function createOrderScene(config) {
           `заказ сохранён: ${order.orderId}`,
         );
 
-        /*
-         * Сообщаем пользователю об успешном завершении.
-         */
-
+        // Уведомляем пользователя.
         const done = await ctx.reply(
           'Чек получен! Мы проверим оплату и сообщим о результате.',
           Markup.removeKeyboard(),
@@ -711,11 +686,7 @@ export function createOrderScene(config) {
           `ошибка обработки заказа: ${errorMessage}`,
         );
 
-        /*
-         * Не сбрасываем pendingOrder и pendingReceipt.
-         * Они нужны для безопасного повторения операции.
-         */
-
+        // Не сбрасываем pendingOrder и pendingReceipt.
         try {
           const fail = await ctx.reply(
             state.adminNotified
@@ -759,11 +730,6 @@ export function createOrderScene(config) {
     return ctx.scene.leave();
   });
 
-
-  /*
-   * /start обрабатывается глобально в bot.js.
-   * Там необходимо корректно завершать текущую сцену перед каталогом.
-   */
 
   return orderScene;
 }
