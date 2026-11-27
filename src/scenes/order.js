@@ -107,45 +107,57 @@ async function sendOrderToAdmins(ctx, config, order, receipt) {
   }
 
   const adminText = formatOrderText(order);
-  const keyboard = buildAdminKeyboard(order.orderId, ctx.from);
 
   const threadOptions = config.adminThreadId
     ? { message_thread_id: config.adminThreadId }
     : {};
 
-  // 1. Отправляем медиа (фото/документ) БЕЗ кнопок — всегда проходит,
-  //    т.к. caption-кнопки могут блокироваться настройками приватности.
-  const mediaOptions = {
-    caption: adminText,
-    ...threadOptions,
-  };
-
-  if (receipt.photoFileId) {
-    await ctx.telegram.sendPhoto(
-      config.adminGroupId,
-      receipt.photoFileId,
-      mediaOptions,
+  const send = async (includeContactButton) => {
+    const keyboard = buildAdminKeyboard(
+      order.orderId,
+      ctx.from,
+      includeContactButton,
     );
-  } else if (receipt.documentFileId) {
-    await ctx.telegram.sendDocument(
-      config.adminGroupId,
-      receipt.documentFileId,
-      mediaOptions,
-    );
-  } else {
-    throw new Error('Не найден file_id чека');
-  }
-
-  // 2. Кнопки Подтвердить / Отклонить — всегда отдельным текстовым сообщением.
-  //    Текстовые inline-кнопки не зависят от настроек приватности пользователя.
-  await ctx.telegram.sendMessage(
-    config.adminGroupId,
-    `Заказ ${order.orderId} — выберите действие:`,
-    {
+    const options = {
+      caption: adminText,
       ...threadOptions,
       ...keyboard,
-    },
-  );
+    };
+
+    if (receipt.photoFileId) {
+      return ctx.telegram.sendPhoto(
+        config.adminGroupId,
+        receipt.photoFileId,
+        options,
+      );
+    }
+
+    if (receipt.documentFileId) {
+      return ctx.telegram.sendDocument(
+        config.adminGroupId,
+        receipt.documentFileId,
+        options,
+      );
+    }
+
+    throw new Error('Не найден file_id чека');
+  };
+
+  try {
+    await send(true);
+  } catch (error) {
+    const errorMessage = getErrorMessage(error);
+
+    if (!errorMessage.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
+      throw error;
+    }
+
+    console.warn(
+      'Telegram ограничил кнопку «Написать пользователю». Отправляем только с кнопками Подтвердить / Отклонить.',
+    );
+
+    await send(false);
+  }
 }
 
 
@@ -567,9 +579,7 @@ export function createOrderScene(config) {
             telegramId: ctx.from.id,
             username: ctx.from.username || '',
 
-            // Кнопки модерации отправляются отдельным текстовым сообщением,
-            // поэтому при editMessage используем editMessageText, а не editMessageCaption.
-            adminHasMedia: false,
+            adminHasMedia: true,
           };
 
           state.pendingOrder = order;

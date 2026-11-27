@@ -54,14 +54,17 @@ export function formatOrderText(order, statusLine = '') {
 }
 
 /** Собирает inline-кнопки модерации заказа. */
-export function buildAdminKeyboard(orderId, user) {
-  return Markup.inlineKeyboard([
+export function buildAdminKeyboard(orderId, user, includeContactButton = true) {
+  const rows = [
     [
       Markup.button.callback('Подтвердить', `adm:ok:${orderId}`),
       Markup.button.callback('Отклонить', `adm:no:${orderId}`),
     ],
-    [Markup.button.url('Написать пользователю', buildUserLink(user))],
-  ]);
+  ];
+  if (includeContactButton) {
+    rows.push([Markup.button.url('Написать пользователю', buildUserLink(user))]);
+  }
+  return Markup.inlineKeyboard(rows);
 }
 
 /** Регистрирует обработчики подтверждения и отклонения оплаты. */
