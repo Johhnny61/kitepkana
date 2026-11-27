@@ -1,8 +1,8 @@
 /*
- * Карта файла:
- * - isGmail — проверка gmail-адреса
- * - isAllowedReceipt — проверка типа чека (фото/PDF)
- * - createOrderScene — WizardScene анкеты и приёма чека
+- Карта файла:
+- - isGmail — проверка gmail-адреса
+- - isAllowedReceipt — проверка типа чека (фото/PDF)
+- - createOrderScene — WizardScene анкеты и приёма чека
  */
 
 import { Scenes, Markup } from 'telegraf';
@@ -206,35 +206,56 @@ export function createOrderScene(config) {
       );
 
       const adminText = formatOrderText(order);
-      const keyboard = buildAdminKeyboard(orderId, ctx.from);
       const threadOpts = config.adminThreadId
         ? { message_thread_id: config.adminThreadId }
         : {};
 
+      // Вспомогательная функция для отправки медиа с нужной клавиатурой
+      const sendToAdmin = async (keyboard) => {
+        const extra = {
+          caption: adminText,
+          ...threadOpts,
+          ...keyboard,
+        };
+
+        if (photoFileId) {
+          await ctx.telegram.sendPhoto(config.adminGroupId, photoFileId, extra);
+        } else {
+          await ctx.telegram.sendDocument(config.adminGroupId, documentFileId, extra);
+        }
+      };
+
       await cleanupChat(ctx);
 
       try {
-        if (photoFileId) {
-          await ctx.telegram.sendPhoto(config.adminGroupId, photoFileId, {
-            caption: adminText,
-            ...threadOpts,
-            ...keyboard,
-          });
-        } else {
-          await ctx.telegram.sendDocument(config.adminGroupId, documentFileId, {
-            caption: adminText,
-            ...threadOpts,
-            ...keyboard,
-          });
-        }
+        // Первая попытка: отправляем с кнопкой профиля пользователя
+        await sendToAdmin(buildAdminKeyboard(orderId, ctx.from));
       } catch (err) {
-        console.error('admin group send error:', err);
-        logUser(ctx, `не удалось отправить заявку админам (${orderId}): ${err.message || err}`);
-        const fail = await ctx.reply(
-          'Не удалось отправить заявку администраторам. Попробуйте позже или напишите в поддержку.',
-        );
-        trackBotMessage(ctx, fail);
-        return ctx.scene.leave();
+        const errMsg = err.description || err.message || String(err);
+
+        // Если сработало ограничение приватности кнопки — повторяем без неё
+        if (errMsg.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
+          logUser(ctx, `кнопка профиля скрыта настройками приватности (${orderId}), отправляю без неё`);
+          try {
+            await sendToAdmin(buildAdminKeyboard(orderId, null));
+          } catch (retryErr) {
+            console.error('admin group retry send error:', retryErr);
+            logUser(ctx, `не удалось отправить заявку админам при повторе (${orderId}): ${retryErr.message || retryErr}`);
+            const fail = await ctx.reply(
+              'Не удалось отправить заявку администраторам. Попробуйте позже или напишите в поддержку.',
+            );
+            trackBotMessage(ctx, fail);
+            return ctx.scene.leave();
+          }
+        } else {
+          console.error('admin group send error:', err);
+          logUser(ctx, `не удалось отправить заявку админам (${orderId}): ${errMsg}`);
+          const fail = await ctx.reply(
+            'Не удалось отправить заявку администраторам. Попробуйте позже или напишите в поддержку.',
+          );
+          trackBotMessage(ctx, fail);
+          return ctx.scene.leave();
+        }
       }
 
       const done = await ctx.reply(
