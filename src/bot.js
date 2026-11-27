@@ -12,6 +12,7 @@ import { getBookByIndex, loadBooks } from './books.js';
 import { cleanupChat, replyClean } from './chat.js';
 import { initOrders } from './orders.js';
 import { initAnalytics, logUser, logError } from './analytics.js';
+import { createSheetsSessionStore } from './session-store.js';
 
 /** Читает и проверяет обязательные переменные окружения. */
 export function loadConfig(env = process.env) {
@@ -63,7 +64,13 @@ export function createBot(config) {
     await sendCatalog(ctx, 0);
   });
 
-  bot.use(session());
+  // Используем Sheets-хранилище сессий для Vercel (выживает между запросами),
+  // с in-memory кэшем для ускорения warm-стартов.
+  const sheetsStore = config.googleCredentialsJson || config.googleCredentialsPath
+    ? createSheetsSessionStore(config)
+    : undefined;
+
+  bot.use(session(sheetsStore ? { store: sheetsStore } : {}));
   bot.use(stage.middleware());
 
   registerCatalogHandlers(bot);

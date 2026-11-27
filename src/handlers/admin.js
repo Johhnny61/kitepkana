@@ -115,7 +115,7 @@ export function registerAdminHandlers(bot, config) {
     try {
       await ctx.telegram.sendMessage(order.telegramId, formatConfirmMessage(order), {
         parse_mode: 'Markdown',
-        disable_web_page_preview: true,
+        link_preview_options: { is_disabled: true },
       });
     } catch (err) {
       console.error('notify buyer error:', err);
