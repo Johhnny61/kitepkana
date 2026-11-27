@@ -1,38 +1,40 @@
-
 /*
  * order.js
  *
- * Карта файла:
- * - isGmail()              — проверка Gmail-адреса
- * - isAllowedReceipt()     — проверка типа чека (фото/PDF/изображение)
- * - sendOrderToAdmins()    — отправка заявки в админ-группу
- * - createOrderScene()     — WizardScene оформления заказа
- *
- * Улучшения:
- * - Проверка входных данных на каждом шаге.
- * - Обработка ошибок генерации и отправки QR.
- * - Защита от повторной отправки чека.
- * - Повторная попытка отправки заявки администраторам.
- * - Повторное сохранение заказа без повторной отправки чека.
- * - Безопасная обработка ошибок Telegram API.
+ * Оформление заказа:
+ * 1. Проверка выбранной книги
+ * 2. ФИО
+ * 3. Gmail
+ * 4. Телефон через Telegram Contact
+ * 5. Место работы и должность
+ * 6. Генерация ELQR QR-кода
+ * 7. Приём чека и отправка заявки администраторам
  */
 
 import { Scenes, Markup } from 'telegraf';
 
 import { getBookByIndex, loadBooks } from '../books.js';
 import { buildMbankUrl } from '../mbank.js';
-import { generateQrPngBuffer } from '../qr.js';
+
+import {
+  generateQrPngBuffer,
+  generateElqrPayload,
+} from '../qr.js';
+
 import { createOrderId, saveOrder } from '../orders.js';
+
 import {
   buildAdminKeyboard,
   formatOrderText,
 } from '../handlers/admin.js';
+
 import {
   replyClean,
   replyWithPhotoClean,
   cleanupChat,
   trackBotMessage,
 } from '../chat.js';
+
 import { logUser, rememberPhone } from '../analytics.js';
 
 
@@ -40,11 +42,6 @@ import { logUser, rememberPhone } from '../analytics.js';
 /*                                ВАЛИДАЦИЯ                                   */
 /* -------------------------------------------------------------------------- */
 
-/**
- * Проверяет, что почта имеет формат Gmail.
- *
- * Важно: проверка не подтверждает существование почтового ящика.
- */
 function isGmail(email) {
   const value = String(email ?? '').trim();
 
@@ -79,10 +76,6 @@ function isGmail(email) {
 }
 
 
-/**
- * Проверяет, что пользователь отправил фотографию
- * или документ в формате PDF/изображения.
- */
 function isAllowedReceipt(ctx) {
   if (ctx.message?.photo?.length) {
     return true;
@@ -103,9 +96,6 @@ function isAllowedReceipt(ctx) {
 }
 
 
-/**
- * Безопасно получает описание ошибки Telegram/API.
- */
 function getErrorMessage(error) {
   return (
     error?.response?.description ||
@@ -120,17 +110,6 @@ function getErrorMessage(error) {
 /*                         ОТПРАВКА ЗАЯВКИ АДМИНАМ                            */
 /* -------------------------------------------------------------------------- */
 
-/**
- * Отправляет заявку с чеком в админ-группу.
- *
- * Если Telegram возвращает BUTTON_USER_PRIVACY_RESTRICTED,
- * повторяет отправку без клавиатуры с пользовательскими кнопками.
- *
- * @param {object} ctx
- * @param {object} config
- * @param {object} order
- * @param {object} receipt
- */
 async function sendOrderToAdmins(ctx, config, order, receipt) {
   if (!config?.adminGroupId) {
     throw new Error('Не указан config.adminGroupId');
@@ -143,9 +122,6 @@ async function sendOrderToAdmins(ctx, config, order, receipt) {
     ? { message_thread_id: config.adminThreadId }
     : {};
 
-  /**
-   * Непосредственная отправка сообщения.
-   */
   const send = async (withKeyboard = true) => {
     const options = {
       caption: adminText,
@@ -185,7 +161,6 @@ async function sendOrderToAdmins(ctx, config, order, receipt) {
       'Telegram ограничил отправку кнопок. Повторяем отправку без клавиатуры.',
     );
 
-    // Повторяем отправку без клавиатуры.
     await send(false);
   }
 }
@@ -195,19 +170,6 @@ async function sendOrderToAdmins(ctx, config, order, receipt) {
 /*                              СОЗДАНИЕ СЦЕНЫ                               */
 /* -------------------------------------------------------------------------- */
 
-/**
- * Создаёт сцену оформления заказа:
- *
- * 0. Проверка выбранной книги.
- * 1. ФИО.
- * 2. Gmail.
- * 3. Телефон через Telegram Contact.
- * 4. Место работы и должность.
- * 5. QR-код, получение чека и отправка заявки администраторам.
- *
- * Запуск:
- * ctx.scene.enter('order', { bookIndex: selectedBookIndex });
- */
 export function createOrderScene(config) {
   const orderScene = new Scenes.WizardScene(
     'order',
@@ -441,10 +403,9 @@ export function createOrderScene(config) {
         return ctx.scene.leave();
       }
 
-      if (
-        !Number.isFinite(Number(book.price)) ||
-        Number(book.price) <= 0
-      ) {
+      const amount = Number(book.price);
+
+      if (!Number.isFinite(amount) || amount <= 0) {
         logUser(ctx, 'ошибка заказа: некорректная цена книги');
 
         await replyClean(
@@ -457,46 +418,103 @@ export function createOrderScene(config) {
 
       ctx.wizard.state.bookTitle = book.title;
       ctx.wizard.state.bookLink = book.link;
-      ctx.wizard.state.amount = book.price;
+      ctx.wizard.state.amount = amount;
 
       logUser(ctx, `указал место работы: ${job}`);
 
       try {
-        const mbankUrl = buildMbankUrl(book.price);
+        /*
+         * ВАЖНО:
+         * QR должен содержать ELQR payload,
+         * а не ссылку Mbank.
+         */
 
-        if (!mbankUrl) {
-          throw new Error('Не удалось сформировать ссылку Mbank');
+        const baseElqr = process.env.BASE_ELQR?.trim();
+
+        if (!baseElqr) {
+          throw new Error(
+            'Переменная окружения BASE_ELQR не задана или пуста',
+          );
         }
 
-        const qrBuffer = await generateQrPngBuffer(mbankUrl);
+        /*
+         * Формируем ELQR payload с суммой заказа.
+         *
+         * generateElqrPayload:
+         * 1. Берёт исходный ELQR.
+         * 2. Подставляет сумму.
+         * 3. Пересчитывает контрольную сумму CRC.
+         */
 
-        if (!qrBuffer) {
-          throw new Error('Генератор QR вернул пустой результат');
+        const payload = generateElqrPayload(
+          baseElqr,
+          amount,
+        );
+
+        if (!payload || typeof payload !== 'string') {
+          throw new Error(
+            'Не удалось сформировать ELQR payload',
+          );
+        }
+
+        /*
+         * Генерируем QR непосредственно из ELQR payload.
+         */
+
+        const qrBuffer = await generateQrPngBuffer(payload);
+
+        if (!qrBuffer || !Buffer.isBuffer(qrBuffer)) {
+          throw new Error(
+            'Генератор QR вернул пустой или некорректный Buffer',
+          );
+        }
+
+        /*
+         * Mbank URL используется отдельно,
+         * только для кнопки открытия приложения.
+         */
+
+        const mbankUrl = buildMbankUrl(amount);
+
+        if (!mbankUrl) {
+          throw new Error(
+            'Не удалось сформировать ссылку Mbank',
+          );
         }
 
         const caption =
-          `Оплатите ${book.price} сом по QR-коду.\n\n` +
+          `Оплатите ${amount} сом по QR-коду.\n\n` +
           'После оплаты обязательно отправьте чек в этот чат (фото или PDF).';
 
         await replyWithPhotoClean(
           ctx,
-          { source: qrBuffer },
+          {
+            source: qrBuffer,
+            filename: 'payment-qr.png',
+          },
           {
             caption,
             ...Markup.inlineKeyboard([
-              Markup.button.url('Mbank', mbankUrl),
+              Markup.button.url(
+                'Открыть Mbank',
+                mbankUrl,
+              ),
             ]),
           },
         );
 
         logUser(
           ctx,
-          `получил QR на оплату: ${book.title} (${book.price} сом)`,
+          `получил ELQR QR на оплату: ${book.title} (${amount} сом)`,
         );
 
         return ctx.wizard.next();
+
       } catch (error) {
-        console.error('Ошибка генерации или отправки QR:', error);
+        console.error(
+          'Ошибка генерации или отправки ELQR QR:',
+          error,
+        );
 
         logUser(
           ctx,
@@ -506,10 +524,10 @@ export function createOrderScene(config) {
         await replyClean(
           ctx,
           'Не удалось сформировать или отправить QR-код.\n\n' +
-            'Попробуйте ещё раз немного позже.',
+            'Проверьте настройки оплаты или попробуйте ещё раз немного позже.',
         );
 
-        // Остаёмся на этом шаге. Пользователь сможет повторить ввод.
+        // Остаёмся на этом шаге, чтобы пользователь мог повторить ввод.
         return;
       }
     },
@@ -524,19 +542,18 @@ export function createOrderScene(config) {
 
       /*
        * Защита от параллельной обработки нескольких сообщений.
-       * Например, если пользователь быстро отправил два чека.
        */
+
       if (state.receiptProcessing) {
         return;
       }
 
       /*
-       * Если предыдущая попытка уже отправила чек администраторам,
-       * но не смогла сохранить заказ, повторно отправлять чек не нужно.
-       *
-       * Используем сохранённый в состоянии заказ и повторяем только
-       * операцию saveOrder().
+       * Проверяем формат чека.
+       * Если заказ уже создан, разрешаем повторить сохранение
+       * без повторной отправки чека.
        */
+
       if (!state.pendingOrder && !isAllowedReceipt(ctx)) {
         logUser(ctx, 'отправил неверный формат чека');
 
@@ -554,11 +571,13 @@ export function createOrderScene(config) {
       try {
         /*
          * Создаём данные заказа только при первой попытке.
-         * При повторной попытке используем тот же orderId.
          */
+
         if (!state.pendingOrder) {
           const photoFileId = ctx.message.photo?.length
-            ? ctx.message.photo[ctx.message.photo.length - 1].file_id
+            ? ctx.message.photo[
+                ctx.message.photo.length - 1
+              ].file_id
             : null;
 
           const documentFileId =
@@ -602,38 +621,35 @@ export function createOrderScene(config) {
         const order = state.pendingOrder;
         const receipt = state.pendingReceipt;
 
-        /*
-         * Проверяем, что данные предыдущей попытки сохранились.
-         */
         if (!order || !receipt) {
-          throw new Error('Не удалось восстановить данные заказа');
+          throw new Error(
+            'Не удалось восстановить данные заказа',
+          );
         }
 
         /*
          * Очищаем чат только перед первой отправкой.
-         * При повторной попытке не удаляем сообщения повторно.
          */
+
         if (!state.adminNotified && !state.chatCleaned) {
           try {
             await cleanupChat(ctx);
             state.chatCleaned = true;
+
           } catch (cleanupError) {
             console.error(
               'Ошибка очистки чата:',
               cleanupError,
             );
 
-            // Ошибка очистки не должна блокировать оформление заказа.
+            // Ошибка очистки не блокирует оформление заказа.
           }
         }
 
         /*
-         * Сначала отправляем заявку администраторам.
-         *
-         * Если отправка не удалась, pendingOrder и pendingReceipt
-         * остаются в состоянии сцены. Пользователь может отправить
-         * чек повторно, и бот попробует отправить сохранённый чек.
+         * Отправляем заявку администраторам.
          */
+
         if (!state.adminNotified) {
           await sendOrderToAdmins(
             ctx,
@@ -651,12 +667,13 @@ export function createOrderScene(config) {
         }
 
         /*
-         * Сохраняем заказ после успешной отправки администраторам.
-         *
-         * Если сохранение не удастся, при следующем сообщении
-         * повторится только saveOrder(), без повторной отправки чека.
+         * Сохраняем заказ.
          */
-        await saveOrder(order.orderId, order);
+
+        await saveOrder(
+          order.orderId,
+          order,
+        );
 
         logUser(
           ctx,
@@ -664,8 +681,9 @@ export function createOrderScene(config) {
         );
 
         /*
-         * Успешное завершение.
+         * Сообщаем пользователю об успешном завершении.
          */
+
         const done = await ctx.reply(
           'Чек получен! Мы проверим оплату и сообщим о результате.',
           Markup.removeKeyboard(),
@@ -679,6 +697,7 @@ export function createOrderScene(config) {
         );
 
         return ctx.scene.leave();
+
       } catch (error) {
         const errorMessage = getErrorMessage(error);
 
@@ -696,6 +715,7 @@ export function createOrderScene(config) {
          * Не сбрасываем pendingOrder и pendingReceipt.
          * Они нужны для безопасного повторения операции.
          */
+
         try {
           const fail = await ctx.reply(
             state.adminNotified
@@ -706,6 +726,7 @@ export function createOrderScene(config) {
           );
 
           trackBotMessage(ctx, fail);
+
         } catch (replyError) {
           console.error(
             'Не удалось отправить сообщение об ошибке пользователю:',
@@ -714,6 +735,7 @@ export function createOrderScene(config) {
         }
 
         return;
+
       } finally {
         state.receiptProcessing = false;
       }
