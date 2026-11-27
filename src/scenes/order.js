@@ -206,41 +206,49 @@ export function createOrderScene(config) {
       );
 
       const adminText = formatOrderText(order);
+      const keyboard = buildAdminKeyboard(orderId, ctx.from);
       const threadOpts = config.adminThreadId
         ? { message_thread_id: config.adminThreadId }
         : {};
 
-      // Вспомогательная функция для отправки медиа с нужной клавиатурой
-      const sendToAdmin = async (keyboard) => {
-        const extra = {
-          caption: adminText,
-          ...threadOpts,
-          ...keyboard,
-        };
-
-        if (photoFileId) {
-          await ctx.telegram.sendPhoto(config.adminGroupId, photoFileId, extra);
-        } else {
-          await ctx.telegram.sendDocument(config.adminGroupId, documentFileId, extra);
-        }
-      };
-
       await cleanupChat(ctx);
 
       try {
-        // Первая попытка: отправляем с кнопкой профиля пользователя
-        await sendToAdmin(buildAdminKeyboard(orderId, ctx.from));
+        if (photoFileId) {
+          await ctx.telegram.sendPhoto(config.adminGroupId, photoFileId, {
+            caption: adminText,
+            ...threadOpts,
+            ...keyboard,
+          });
+        } else {
+          await ctx.telegram.sendDocument(config.adminGroupId, documentFileId, {
+            caption: adminText,
+            ...threadOpts,
+            ...keyboard,
+          });
+        }
       } catch (err) {
         const errMsg = err.description || err.message || String(err);
 
-        // Если сработало ограничение приватности кнопки — повторяем без неё
         if (errMsg.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
-          logUser(ctx, `кнопка профиля скрыта настройками приватности (${orderId}), отправляю без неё`);
+          const fallbackKeyboard = buildAdminKeyboard(orderId, null);
           try {
-            await sendToAdmin(buildAdminKeyboard(orderId, null));
+            if (photoFileId) {
+              await ctx.telegram.sendPhoto(config.adminGroupId, photoFileId, {
+                caption: adminText,
+                ...threadOpts,
+                ...fallbackKeyboard,
+              });
+            } else {
+              await ctx.telegram.sendDocument(config.adminGroupId, documentFileId, {
+                caption: adminText,
+                ...threadOpts,
+                ...fallbackKeyboard,
+              });
+            }
           } catch (retryErr) {
-            console.error('admin group retry send error:', retryErr);
-            logUser(ctx, `не удалось отправить заявку админам при повторе (${orderId}): ${retryErr.message || retryErr}`);
+            console.error('admin group retry error:', retryErr);
+            logUser(ctx, `не удалось отправить заявку админам (${orderId}): ${retryErr.message || retryErr}`);
             const fail = await ctx.reply(
               'Не удалось отправить заявку администраторам. Попробуйте позже или напишите в поддержку.',
             );
