@@ -113,47 +113,39 @@ async function sendOrderToAdmins(ctx, config, order, receipt) {
     ? { message_thread_id: config.adminThreadId }
     : {};
 
-  const send = async (withKeyboard = true) => {
-    const options = {
-      caption: adminText,
-      ...threadOptions,
-      ...(withKeyboard ? keyboard : {}),
-    };
-
-    if (receipt.photoFileId) {
-      return ctx.telegram.sendPhoto(
-        config.adminGroupId,
-        receipt.photoFileId,
-        options,
-      );
-    }
-
-    if (receipt.documentFileId) {
-      return ctx.telegram.sendDocument(
-        config.adminGroupId,
-        receipt.documentFileId,
-        options,
-      );
-    }
-
-    throw new Error('Не найден file_id чека');
+  // 1. Отправляем медиа (фото/документ) БЕЗ кнопок — всегда проходит,
+  //    т.к. caption-кнопки могут блокироваться настройками приватности.
+  const mediaOptions = {
+    caption: adminText,
+    ...threadOptions,
   };
 
-  try {
-    await send(true);
-  } catch (error) {
-    const errorMessage = getErrorMessage(error);
-
-    if (!errorMessage.includes('BUTTON_USER_PRIVACY_RESTRICTED')) {
-      throw error;
-    }
-
-    console.warn(
-      'Telegram ограничил отправку кнопок. Повторяем отправку без клавиатуры.',
+  if (receipt.photoFileId) {
+    await ctx.telegram.sendPhoto(
+      config.adminGroupId,
+      receipt.photoFileId,
+      mediaOptions,
     );
-
-    await send(false);
+  } else if (receipt.documentFileId) {
+    await ctx.telegram.sendDocument(
+      config.adminGroupId,
+      receipt.documentFileId,
+      mediaOptions,
+    );
+  } else {
+    throw new Error('Не найден file_id чека');
   }
+
+  // 2. Кнопки Подтвердить / Отклонить — всегда отдельным текстовым сообщением.
+  //    Текстовые inline-кнопки не зависят от настроек приватности пользователя.
+  await ctx.telegram.sendMessage(
+    config.adminGroupId,
+    `Заказ ${order.orderId} — выберите действие:`,
+    {
+      ...threadOptions,
+      ...keyboard,
+    },
+  );
 }
 
 
@@ -463,6 +455,9 @@ export function createOrderScene(config) {
 
         console.log('[QR 3] URL QR-кода сформирован');
 
+        // Удаляем вопрос «Чем вы занимаетесь?» и ответ пользователя.
+        await cleanupChat(ctx);
+
         const caption =
           `Оплатите ${amount} сом по QR-коду.\n\n` +
           'После оплаты обязательно отправьте чек в этот чат (фото или PDF).';
@@ -572,7 +567,9 @@ export function createOrderScene(config) {
             telegramId: ctx.from.id,
             username: ctx.from.username || '',
 
-            adminHasMedia: true,
+            // Кнопки модерации отправляются отдельным текстовым сообщением,
+            // поэтому при editMessage используем editMessageText, а не editMessageCaption.
+            adminHasMedia: false,
           };
 
           state.pendingOrder = order;
@@ -641,7 +638,8 @@ export function createOrderScene(config) {
           `заказ сохранён: ${order.orderId}`,
         );
 
-        // Уведомляем пользователя.
+        // Уведомляем пользователя — удаляем чек из чата перед финальным сообщением.
+        await cleanupChat(ctx);
         const done = await ctx.reply(
           'Чек получен! Мы проверим оплату и сообщим о результате.',
           Markup.removeKeyboard(),
