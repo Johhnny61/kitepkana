@@ -1,8 +1,7 @@
 /*
  * Карта файла:
  * - buildUserLink — ссылка на аккаунт покупателя
- * - escapeMarkdownLinkText — экранирование текста ссылки в Markdown
- * - formatConfirmMessage — текст подтверждения с гиперссылкой на книгу
+ * - formatConfirmMessage — текст подтверждения оплаты
  * - formatOrderText — текст заявки для админ-группы
  * - buildAdminKeyboard — кнопки модерации
  * - registerAdminHandlers — кнопки Подтвердить / Отклонить
@@ -21,18 +20,8 @@ export function buildUserLink(user) {
   return `tg://user?id=${user.id}`;
 }
 
-/** Экранирует спецсимволы Telegram Markdown в тексте ссылки. */
-function escapeMarkdownLinkText(text) {
-  return String(text).replace(/([_*`\[])/g, '\\$1');
-}
-
-/** Собирает сообщение покупателю: название книги — markdown-гиперссылка. */
+/** Собирает сообщение покупателю о подтверждении оплаты. */
 export function formatConfirmMessage(order) {
-  const title = escapeMarkdownLinkText(order.bookTitle);
-  const link = order.bookLink;
-  if (link) {
-    return `Ваша оплата за книгу «[${title}](${link})» подтверждена. Спасибо!`;
-  }
   return `Ваша оплата за книгу «${order.bookTitle}» подтверждена. Спасибо!`;
 }
 
@@ -116,10 +105,16 @@ export function registerAdminHandlers(bot, config) {
     }
 
     try {
-      await ctx.telegram.sendMessage(order.telegramId, formatConfirmMessage(order), {
-        parse_mode: 'Markdown',
-        link_preview_options: { is_disabled: true },
-      });
+      const extra = order.bookLink
+        ? Markup.inlineKeyboard([
+            [Markup.button.url(order.bookTitle, order.bookLink)],
+          ])
+        : {};
+      await ctx.telegram.sendMessage(
+        order.telegramId,
+        formatConfirmMessage(order),
+        extra,
+      );
     } catch (err) {
       console.error('notify buyer error:', err);
     }
